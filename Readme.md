@@ -1,197 +1,273 @@
-BackEnd:
-RDAM Santa Fe - Backend Oficial
+# RDAM Santa Fe: Sistema de Gestión de Trámites
 
-Este es el backend oficial del sistema de gestión de trámites RDAM. Desarrollado con FastAPI, SQLAlchemy y PostgreSQL.
+Sistema full stack para solicitar, pagar y emitir certificados del **Registro de Deudores Alimentarios Morosos (RDAM)**. Incluye backend, frontend y un simulador de la pasarela PlusPagos.
 
+> ⚠️ **Proyecto en desarrollo, solo para uso local con datos ficticios.** La autorización está incompleta, los pagos son simulados y el certificado no consulta ningún registro de deudas, por lo que no tiene validez. No lo publiques en un servidor accesible ni cargues datos personales reales.
 
+## 📑 Contenido
 
-🚀 Características
+- [Funcionalidades](#-funcionalidades)
+- [Tecnologías](#️-tecnologías)
+- [Estructura](#-estructura)
+- [Puesta en marcha](#-puesta-en-marcha)
+- [Primer administrador](#-primer-administrador)
+- [Uso](#-uso)
+- [API](#-api)
+- [Pruebas](#-pruebas)
+- [Limitaciones](#-limitaciones)
 
+## ✨ Funcionalidades
 
+**Ciudadano**
+- Verificación del email con reCAPTCHA y un código de 6 caracteres (letras y números), válido por 15 minutos.
+- Creación de solicitudes, con un contador de 15 minutos en el formulario.
+- Consulta de trámites, pago y descarga del certificado emitido.
 
-Simuladas (Futuro Desarrollo Completo cuando se integre el FrontEnd):
+**Operador**
+- Listado de trámites con filtros por CUIL, estado y fecha.
+- Rechazo de solicitudes pendientes (la tabla se actualiza antes de la respuesta del servidor).
+- Emisión de certificados para trámites pagados.
 
-Autenticación: JWT con validación de tokens y OTP vía Mailtrap.
+**Administrador**
+- Las funciones del operador, más el alta y la edición de usuarios.
 
+### Estados de un trámite
 
+```
+PENDIENTE ──pago aprobado──▶ PAGADA ──emisión──▶ EMITIDA
+    └────rechazo del operador───▶ RECHAZADA
+```
 
-Seguridad: Integración con Google reCAPTCHA v3.
+Los estados `VENCIDA` y `EMITIDA_VENCIDA` están definidos, pero todavía no hay vencimiento automático. El costo del trámite está fijado en `1250.00`.
 
+## 🛠️ Tecnologías
 
+| Parte | Stack |
+|---|---|
+| Backend | Python, FastAPI, SQLAlchemy, PostgreSQL, JWT, Argon2, ReportLab, Mailtrap |
+| Frontend | React 19, React Router 7, Vite 8, Axios, reCAPTCHA v2 |
+| Pasarela simulada | Node.js, Express, CryptoJS (AES-256-CBC) |
+| Entorno | Docker Compose |
 
-Pagos: Integración con Mock de PlusPagos.
+## 📂 Estructura
 
+```
+├── rdam-backend/
+│   ├── app/
+│   │   ├── main.py            # Endpoints y configuración de FastAPI
+│   │   ├── crud.py            # Operaciones de base de datos
+│   │   ├── models.py          # Modelos y estados
+│   │   ├── schemas.py         # Validación con Pydantic
+│   │   ├── security.py        # JWT y hash de contraseñas
+│   │   ├── crypto_pay.py      # Cifrado para la pasarela
+│   │   └── services/          # Generación de PDF y servicio de pagos (sin uso)
+│   ├── docker-compose.yml     # API y PostgreSQL
+│   ├── requirements.txt
+│   └── RDAM_Collection.postman_collection.json
+└── rdam-frontend/
+    ├── rdam-front/src/        # Aplicación React
+    ├── pasarela-campus-2026/  # Mock de PlusPagos
+    └── docker-compose.yml     # Frontend y pasarela
+```
 
+## 🚀 Puesta en marcha
 
-Completas:
+### Requisitos
 
-Certificados: Generación automática de PDFs con ReportLab.
+- Git
+- [Docker](https://www.docker.com/) con Docker Compose
+- Una cuenta de [Mailtrap](https://mailtrap.io/) (Email Sandbox)
+- Un par de claves de reCAPTCHA v2 (casilla "No soy un robot") habilitado para `localhost`
 
+Para ejecutar sin Docker: Python 3.10+, PostgreSQL y Node.js 20.19+ o 22.12+.
 
+### 1. Clonar
 
-🛠️ Instalación y Configuración
+```bash
+git clone https://github.com/maariasGH/Sistema-RDAM-Completo---Back-Front-Pasarela.git
+cd Sistema-RDAM-Completo---Back-Front-Pasarela
+```
 
-1\. Requisitos Previos
+### 2. Configurar el backend
 
-Python 3.10+
+Creá `rdam-backend/app/.env` (o reemplazá el contenido del existente):
 
+```env
+# Para Docker. La contraseña debe coincidir con POSTGRES_PASSWORD en docker-compose.yml
+DATABASE_URL=postgresql://postgres:TU_PASSWORD@db:5432/rdam_db
 
+# Debe coincidir con la clave del mock. Valor de prueba, solo para uso local
+SECRET_KEY=clave-secreta-campus-2026
+MERCHANT_GUID=test-merchant-001
+PLUSPAGOS_URL=http://localhost:3000
 
-PostgreSQL instalado y corriendo.
+# Mailtrap
+API_TOKEN=tu_token_de_mailtrap
 
+# reCAPTCHA v2
+RECAPTCHA_SECRET_KEY=tu_clave_secreta_recaptcha
+```
 
+No subas este archivo a Git.
 
-2\. Clonar el repositorio
+Además:
 
-Bash
+- **reCAPTCHA:** reemplazá `sitekey` en `CitizenFlow.jsx` y `MisTramites.jsx` (en `rdam-frontend/rdam-front/src/components/`) por la clave de sitio que corresponde a tu clave secreta.
+- **Mailtrap:** reemplazá `inbox_id` en la función `enviar_email` de `rdam-backend/app/main.py` por el ID de tu inbox. El envío usa la API de Mailtrap, no SMTP.
 
-git clone https://github.com/tu-usuario/rdam-backend.git
+En desarrollo, el código de acceso queda en la tabla `codigos_temporales`. Si `API_TOKEN` está definido, también se imprime en la consola del backend, aunque falle el envío.
 
+### 3. Levantar el backend y la base de datos
+
+> **Primer arranque en un clon nuevo:** la carpeta `rdam-backend/postgres_data/` del repositorio está incompleta para PostgreSQL (Git no guarda las carpetas vacías). Movela fuera del repo antes de iniciar para que Docker cree una base limpia. Si ya tenés una instalación funcionando con datos en esa carpeta, no la muevas.
+
+```bash
 cd rdam-backend
+docker compose up --build
+```
 
+| Servicio | Dirección |
+|---|---|
+| API | `http://localhost:8000` |
+| Swagger UI | `http://localhost:8000/docs` |
+| PostgreSQL | `localhost:5433` |
 
+Las tablas se crean automáticamente al iniciar la API. El código del backend no se monta como volumen: después de modificarlo, volvé a ejecutar el comando con `--build`.
 
-3\. Instalar dependencias
+### 4. Levantar el frontend y la pasarela
 
-Ejecuta el siguiente comando para instalar todas las librerías necesarias:
+En otra terminal, desde la raíz del repo:
 
+```bash
+cd rdam-frontend
+docker compose up --build
+```
 
+| Servicio | Dirección |
+|---|---|
+| Frontend | `http://localhost:5173` |
+| Pasarela simulada | `http://localhost:3000` |
+| Panel de la pasarela | `http://localhost:3000/dashboard` |
 
-Bash
+Este Compose no monta el código del frontend, así que **los cambios no se reflejan solos**. Para trabajar con recarga automática, usá la opción local.
 
-pip install fastapi uvicorn sqlalchemy pydantic\[email] reportlab requests python-multipart pycryptodome psycopg2-binary python-jose\[cryptography] python-dotenv mailtrap
+<details>
+<summary><strong>Ejecución local (backend y frontend sin Docker)</strong></summary>
 
+**Backend.** Creá la base `rdam_db` en PostgreSQL y cambiá el host en `.env`:
 
+```env
+DATABASE_URL=postgresql://postgres:TU_PASSWORD@localhost:5432/rdam_db
+```
 
-4\. Variables de Entorno
-
-Crea un archivo .env dentro de la carpeta app/ con el siguiente contenido:
-
-
-
-Fragmento de código
-
-SECRET\_KEY=tu\_clave\_secreta\_super\_larga
-
-SMTP\_USER=tu\_usuario\_mailtrap
-
-SMTP\_PASS=tu\_password\_mailtrap
-
-SMTP\_SERVER=smtp.mailtrap.io
-
-SMTP\_PORT=2525
-
-API\_TOKEN=tu\_token\_mailtrap
-
-MERCHANT\_GUID=tu\_guid\_comercio
-
-PLUSPAGOS\_URL=url\_del\_mock\_pluspagos
-
-RECAPTCHA\_SECRET\_KEY=tu\_clave\_google\_recaptcha
-
-
-
-🏃‍♂️ Cómo ejecutar el proyecto
-
-Iniciar el servidor:
-
-
-
-Bash
-
+```bash
+cd rdam-backend
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install -r requirements.txt
 uvicorn app.main:app --reload
+```
 
+**Pasarela** (desde la raíz del repo):
 
+```bash
+cd rdam-frontend/pasarela-campus-2026/pluspagos-mock-simple
+npm install
+npm start
+```
 
-Acceder a la documentación:
+**Frontend** (desde la raíz del repo):
 
-Una vez iniciado, entra en http://localhost:8000/docs. Allí podrás probar todos los endpoints usando la interfaz de Swagger UI.
+```bash
+cd rdam-frontend/rdam-front
+npm install
+npm install axios    # todavía no figura en este package.json
+npm run dev
+```
 
+La pasarela notifica los pagos a `http://host.docker.internal:8000/api/pagos/webhook`. Si la ejecutás sin Docker, cambiá esa dirección en su panel a `http://localhost:8000/api/pagos/webhook`.
 
+</details>
 
-🧪 Pruebas con Postman
+## 👤 Primer administrador
 
-Para facilitar las pruebas, hemos incluido una colección.
+Con la base **recién creada y vacía**, creá el primer usuario desde Swagger (`POST /api/usuarios`) con este cuerpo:
 
+```json
+{
+  "nombre_completo": "Admin Sistema",
+  "login": "admin",
+  "rol": "ADMINISTRADOR",
+  "registrador_id": 1,
+  "password": "elegi-una-contraseña"
+}
+```
 
+El `registrador_id: 1` hace que el primer usuario figure como registrado por sí mismo.
 
-Importa el archivo RDAM\_Collection.json en Postman.
+> `datos-de-prueba.sql` usa valores de relleno en lugar de hashes, así que sus usuarios no sirven para iniciar sesión.
 
+## 🧭 Uso
 
+| Ruta del frontend | Para qué sirve |
+|---|---|
+| `/` | Inicio |
+| `/sol-cert` | Solicitar un certificado |
+| `/mis-tramites` | Consultar, pagar y descargar |
+| `/login` | Acceso del personal; muestra el panel según el rol |
 
-Asegúrate de configurar la variable base\_url como http://localhost:8000.
+### Recorrido completo
 
+1. En `/sol-cert`, verificá tu email y cargá la solicitud.
+2. En `/mis-tramites`, pagá el trámite pendiente.
+3. En `/login`, entrá como operador o administrador y emití el certificado.
+4. Volvé a `/mis-tramites` y descargá el PDF.
 
+### Tarjetas de prueba
 
-Para endpoints protegidos, primero verifica el código del ciudadano, copia el access\_token y pégalo en el header Authorization (formato: Bearer <TOKEN>).
+| Número | Resultado |
+|---|---|
+| `4242 4242 4242 4242` | ✅ Aprobada |
+| `4000 0000 0000 0002` | ❌ Rechazada |
 
+Usá cualquier CVV de 3 dígitos y una fecha de vencimiento futura. Un pago rechazado deja el trámite en `PENDIENTE`.
 
+## 🔌 API
 
-📝 Notas de Desarrollo
+La documentación interactiva está en `http://localhost:8000/docs`.
 
-Captcha: En desarrollo, puedes usar el token token\_prueba\_123 para saltar la validación de Google reCAPTCHA.
+| Método | Ruta | Descripción |
+|---|---|---|
+| POST | `/api/auth/login` | Login del personal |
+| POST | `/api/auth/ciudadano/solicitar-codigo` | Envía el código por email |
+| POST | `/api/auth/ciudadano/verificar` | Valida el código y devuelve un JWT |
+| POST | `/api/tramites/crear` | Crea un trámite (requiere `Authorization: Bearer <token>`) |
+| GET | `/api/tramites` | Lista y filtra trámites |
+| GET | `/api/tramites/mis-solicitudes` | Trámites de un email |
+| PATCH | `/api/tramites/{id}` | Cambia el estado |
+| POST | `/api/pagos/checkout` | Prepara el pago cifrado |
+| POST | `/api/pagos/webhook` | Recibe el resultado del pago |
+| GET | `/api/pagos/exito` | Redirige al frontend tras un pago exitoso |
+| GET | `/api/pagos/error` | Redirige al frontend tras un error |
+| POST | `/api/certificados/emitir` | Emite el certificado de un trámite pagado |
+| GET | `/api/certificados/{tramite_id}` | Descarga el PDF |
+| GET | `/api/admin/users` | Lista usuarios |
+| POST | `/api/usuarios` | Crea un usuario |
+| PUT | `/api/admin/users/{id}` | Edita un usuario |
 
+## 🧪 Pruebas
 
+1. Importá `rdam-backend/RDAM_Collection.postman_collection.json` en Postman.
+2. Configurá la variable `base_url` como `http://localhost:8000`.
+3. Para crear un trámite, verificá un código de ciudadano y usá el `access_token` en el header `Authorization: Bearer <token>`.
 
-Base de Datos: El sistema creará las tablas automáticamente al iniciar gracias a models.Base.metadata.create\_all.
+La solicitud del código requiere un token válido de reCAPTCHA; no hay un token de prueba para saltear la validación.
 
------------------------------------------------------------
-FrontEnd:
-# 🚀 RDAM Frontend - Sistema de Gestión de Trámites
+El plan de pruebas del backend está en el PDF incluido en `rdam-backend/`.
 
-Este es el frontend del sistema **RDAM**, desarrollado con **React + Vite**. La aplicación permite a los ciudadanos solicitar certificados mediante validación por correo electrónico y a los operadores gestionar dichas solicitudes.
+## 🚧 Limitaciones
 
-## 🛠️ Tecnologías Utilizadas
-
-* **React 20** (Hooks, Context, Router)
-* **Vite** (Build tool ultra rápido)
-* **Axios** (Peticiones HTTP)
-* **Google ReCAPTCHA** (Seguridad en formularios)
-* **Docker** (Containerización)
-
----
-
-## 📦 Instalación y Setup
-
-### Requisitos Previos
-* [Docker](https://www.docker.com/) y Docker Desktop instalado.
-* El backend de RDAM corriendo (por defecto en el puerto `8000`).
-
-### Corriendo con Docker (Recomendado)
-
-Para levantar el entorno de desarrollo con **Hot Reload** (refresco automático) activado:
-
-1.  Asegúrate de estar en la raíz del proyecto.
-2.  Ejecuta el siguiente comando:
-    ```bash
-    docker compose up --build
-    ```
-3.  La aplicación estará disponible en: `http://localhost:5173`
-
----
-
-## 🎨 Características Principales
-
-### 👤 Flujo del Ciudadano (`/citizen`)
-* **Validación de Identidad:** Ingreso de email + ReCAPTCHA.
-* **Código de Seguridad:** Validación por código de 6 dígitos.
-* **Sesión Temporizada:** El formulario expira a los **15 minutos** por seguridad, redirigiendo al inicio.
-* **Formulario de Trámite:** Carga de datos personales y creación de solicitud.
-
-### 👷 Panel del Operador (`/operador`)
-* **Gestión en Tiempo Real:** Visualización de trámites con estados dinámicos.
-* **Filtros Avanzados:** Búsqueda por CUIL, Estado (Pendiente, Pagada, Rechazada, Emitida) y Fecha.
-* **Acciones Rápidas:**
-    * `Rechazar`: Cambia el estado a RECHAZADA.
-    * `Emitir Certificado`: Genera el documento final para trámites pagados.
-* **Optimistic UI:** Los cambios se reflejan en la tabla instantáneamente antes de confirmar con el servidor.
-
----
-
-## 📂 Estructura del Proyecto
-
-```text
-src/
- ├── components/   
- ├── App.jsx         # Enrutamiento principal
- └── main.jsx        # Punto de entrada 
+- La autenticación y la autorización por roles están incompletas.
+- La pasarela es un simulador y no procesa dinero real.
+- El PDF tiene un resultado fijo y se genera al descargarlo. La URL de S3 que se guarda es de ejemplo.
+- Las direcciones del frontend, la API y las redirecciones de pago apuntan a `localhost` desde el código. La variable `VITE_API_URL` del Compose no se usa.
